@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agenti al Cenone</title>
+<meta name="claude:search" content="Un gioco di missioni segrete in italiano da fare durante una cena, con un telefono a testa. Chi organizza crea un invito con i nomi, ognuno riceve una missione a ogni portata, tra i giocatori c'è una talpa e alla fine si vota per smascherarla.">
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#101418;color:#f2efe6;font:17px/1.45 system-ui,sans-serif;display:flex;justify-content:center;padding:18px}
+  main{width:100%;max-width:440px}
+  h1{text-align:center;margin:4px 0 16px;font-size:1.8rem}
+  h2{font-size:1.2rem;margin:8px 0}
+  textarea,select{width:100%;border-radius:12px;border:0;padding:12px;font:inherit;margin-bottom:10px}
+  button{width:100%;border:0;border-radius:999px;padding:13px;margin-bottom:10px;font:600 1rem system-ui,sans-serif;background:#e8b04b;color:#101418;cursor:pointer}
+  button.alt{background:transparent;color:inherit;border:1px solid #56606c}
+  .box{background:#1c232b;border-radius:16px;padding:16px;margin-bottom:12px}
+  .mission{font-size:1.3rem;font-weight:600}
+  .row{display:flex;gap:8px}
+  .on{background:#4fae7a!important;color:#101418!important}
+  .bad{background:#d4605a!important;color:#101418!important}
+  small{opacity:.75}
+  #err{color:#ff9d96;min-height:1.4em}
+</style>
+</head>
+<body>
+<main>
+  <h1>🕵️ Agenti al Cenone</h1>
+  <div id="app"></div>
+</main>
+<script>
+const ROUNDS = ['Antipasto', 'Primo', 'Secondo', 'Dolce'];
+// Missioni tranquille: vanno bene anche con chi si conosce poco (antipasto e primo)
+const EASY = [
+  'Fai dire a {t} la parola "lenticchie".',
+  'Scopri il piatto preferito di {t} senza fare la domanda diretta.',
+  'Fai brindare il tavolo alla salute di {t}.',
+  'Convinci {t} a raccontare il suo Capodanno peggiore.',
+  'Fai in modo che {t} ti versi da bere senza chiederlo.',
+  'Trova una cosa che hai in comune con {t} e festeggiatela battendo il cinque.',
+  'Fai un complimento a tre persone diverse, l\'ultima deve essere {t}.',
+  'Infila in un discorso la parola "ornitorinco" senza che nessuno commenti.',
+  'Fai partire un applauso per chi ha cucinato.',
+  'Convinci {t} a scattare un selfie con te.',
+  'Fai nominare a qualcuno una città che inizia per B.',
+  'Inventa un proverbio e fai in modo che {t} dica che lo conosceva.',
+  'Fai alzare {t} da tavola con una scusa.',
+  'Racconta una bugia innocua su di te e fatti credere da {t}.',
+  'Fai dire a {t} "hai ragione" due volte.',
+  'Fai parlare il tavolo di cartoni animati.',
+  'Fatti consigliare una serie da {t} e prendi appunti molto seriamente.',
+  'Ripeti lo stesso gesto di {t} cinque volte senza farti notare.',
+  'Fai scoprire a qualcuno un talento nascosto di {t}.',
+  'Convinci qualcuno ad assaggiare una combinazione di cibi assurda.'
+];
+// Missioni sfacciate: a tavola ormai calda (secondo e dolce)
+const BOLD = [
+  'Scambia il tuo tovagliolo con quello di {t} senza che se ne accorga.',
+  'Convinci il tavolo che {t} ha un soprannome che hai appena inventato.',
+  'Fai un brindisi strappalacrime a {t} come se partisse per l\'Antartide.',
+  'Fai cantare a {t} almeno un verso di una canzone.',
+  'Convinci qualcuno che hai festeggiato un Capodanno a Tokyo, inventando tutto.',
+  'Parla con un accento diverso per due minuti senza che nessuno lo faccia notare.',
+  'Fai imitare a {t} qualcuno del tavolo.',
+  'Nascondi una forchetta di {t} e fagliela cercare.',
+  'Fai alzare tutto il tavolo in piedi nello stesso momento.',
+  'Convinci {t} che ha qualcosa sulla faccia tre volte.',
+  'Dai da mangiare a {t} un boccone con la tua forchetta.',
+  'Fai dire a {t} chi, secondo lui o lei, si addormenterà per primo.',
+  'Avvia un coro da stadio con almeno tre persone.',
+  'Fai in modo che {t} ti abbracci.',
+  'Convinci il tavolo a votare il peggior regalo di Natale ricevuto.',
+  'Ruba un oggetto a {t} e fallo ritrovare nella tasca di qualcun altro.',
+  'Fai credere a {t} che la mezzanotte sia già passata su un altro fuso orario importantissimo.',
+  'Chiedi solennemente la mano di {t} per un ballo, e balla.',
+  'Fai ripetere a tre persone una frase senza senso inventata da te.',
+  'Convinci {t} a fare un discorso di fine anno.'
+];
+const SPY = 'Sei LA TALPA. Non hai missioni: fai fallire quelle degli altri. Accusa, interrompi, svia. Se al processo non sei tu la persona più votata, hai vinto. Fingi di avere una missione anche tu.';
+
+const KEY = 'agenti';
+let s = {invite: '', me: '', round: 0, result: {}, show: false, reveal: 0};
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {} };
+
+function parse(text) {
+  const m = /AGENTI-(\d{4})\s*:([^\n]+)/i.exec(text || '');
+  if (!m) return null;
+  const names = m[2].split(',').map(n => n.trim()).filter(Boolean);
+  const unique = new Set(names.map(n => n.toLowerCase())).size === names.length;
+  return names.length >= 4 && unique ? {code: m[1], names} : null;
+}
+function game(g) {
+  let h = 2166136261;
+  for (const c of g.code + g.names.join('|').toLowerCase()) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  const rnd = () => {
+    h = h + 0x6D2B79F5 | 0;
+    let t = Math.imul(h ^ h >>> 15, 1 | h);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+  const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const spy = Math.floor(rnd() * g.names.length);
+  const easy = shuffle(EASY), bold = shuffle(BOLD);
+  const plan = ROUNDS.map((_, r) => {
+    const pool = r < 2 ? easy : bold;
+    return g.names.map((me, i) => {
+      const others = g.names.filter(n => n !== me);
+      const t = others[Math.floor(rnd() * others.length)];
+      return pool[(i + (r % 2) * 15) % pool.length].replaceAll('{t}', () => t);
+    });
+  });
+  return {spy, plan};
+}
+
+function el(tag, props, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids);
+  return e;
+}
+const btn = (label, fn, cls = '') => el('button', {textContent: label, className: cls, onclick: () => { fn(); save(); render(); }});
+const box = (...kids) => el('div', {className: 'box'}, ...kids);
+const p = t => el('p', {textContent: t});
+
+function setup(app) {
+  const names = el('textarea', {rows: 6, placeholder: 'Un nome per riga, tutti i 15'});
+  const out = el('textarea', {rows: 5, readOnly: true, hidden: true});
+  const invite = el('textarea', {rows: 4, placeholder: 'Incolla qui il messaggio d\'invito'});
+  const err = el('div', {id: 'err'});
+  const create = el('button', {textContent: 'Crea invito', onclick: () => {
+    const list = names.value.split(/[\n,]/).map(n => n.trim().replaceAll(':', '')).filter(Boolean);
+    const code = 1000 + Math.floor(Math.random() * 9000);
+    const line = `AGENTI-${code}: ${list.join(', ')}`;
+    if (!parse(line)) { err.textContent = 'Servono almeno 4 nomi, tutti diversi (usa anche l\'iniziale del cognome).'; return; }
+    err.textContent = '';
+    out.value = line; out.hidden = false; invite.value = line; copy.hidden = false;
+  }});
+  const copy = el('button', {textContent: 'Copia invito', className: 'alt', hidden: true, onclick: async () => {
+    try { await navigator.clipboard.writeText(out.value); copy.textContent = 'Copiato ✓'; }
+    catch (e) { out.select(); copy.textContent = 'Tieni premuto sul testo per copiarlo'; }
+  }});
+  const enter = el('button', {textContent: 'Entra', onclick: () => {
+    if (!parse(invite.value)) { err.textContent = 'Invito non valido: incolla il messaggio intero.'; return; }
+    s = {invite: invite.value, me: '', round: 0, result: {}, show: false, reveal: 0}; save(); render();
+  }});
+  app.append(
+    box(el('h2', {textContent: 'Hai ricevuto l\'invito?'}), invite, enter, err),
+    box(el('h2', {textContent: 'Organizzi tu?'}), p('Scrivi i nomi, crea l\'invito e mandalo nel gruppo insieme al link. Poi premi "Entra".'), names, create, out, copy));
+}
+
+function render() {
+  const app = document.getElementById('app');
+  app.replaceChildren();
+  const g = parse(s.invite);
+  if (!g) return setup(app);
+  const leave = btn('Cambia serata', () => { s.invite = ''; }, 'alt');
+  if (!g.names.includes(s.me)) {
+    app.append(p('Chi sei? Scegli solo il tuo nome.'), ...g.names.map(n => btn(n, () => { s.me = n; s.result = {}; s.round = 0; s.show = false; }, 'alt')), leave);
+    return;
+  }
+  const {spy, plan} = game(g);
+  const i = g.names.indexOf(s.me), isSpy = i === spy;
+  const points = Object.values(s.result).reduce((a, b) => a + b, 0);
+
+  if (s.reveal === 2) {
+    app.append(box(el('h2', {textContent: 'La talpa era ' + g.names[spy] + ' 🐀'}), p(isSpy ? 'Eri tu.' : 'I tuoi punti: ' + points)));
+    g.names.forEach((n, k) => app.append(box(
+      el('h2', {textContent: n + (k === spy ? ' (talpa)' : '')}),
+      ...(k === spy ? [p('Nessuna missione: solo sabotaggio.')] : ROUNDS.map((r, j) => p(r + ': ' + plan[j][k]))))));
+    app.append(btn('Torna indietro', () => { s.reveal = 0; }, 'alt'));
+    return;
+  }
+  if (s.reveal === 1) {
+    app.append(box(
+      el('h2', {textContent: '⚖️ Il processo'}),
+      p('Al tre, tutti indicano chi secondo loro è la talpa. Chi prende più voti si difende, poi si scopre la verità.'),
+      p('Se avete preso la talpa, brinda lei. Altrimenti brindate tutti alla sua bravura. Poi confrontate i punti: miglior agente incoronato, peggiore paga pegno.')),
+      btn('Abbiamo votato: rivela', () => { s.reveal = 2; }, 'bad'),
+      btn('Non ancora', () => { s.reveal = 0; }, 'alt'));
+    return;
+  }
+
+  app.append(el('div', {className: 'row'}, ...ROUNDS.map((r, j) => btn(r, () => { s.round = j; s.show = false; }, j === s.round ? '' : 'alt'))));
+  if (!s.show) {
+    app.append(box(el('h2', {textContent: s.me + ', missione: ' + ROUNDS[s.round]}), p('Controlla che nessuno stia guardando.')),
+      btn('Mostra la missione', () => { s.show = true; }));
+  } else {
+    app.append(box(el('div', {className: 'mission', textContent: isSpy ? SPY : plan[s.round][i]})),
+      btn('Nascondi', () => { s.show = false; }));
+    if (!isSpy) {
+      const res = s.result[s.round];
+      app.append(el('div', {className: 'row'},
+        btn('Compiuta +1', () => { s.result[s.round] = 1; }, res === 1 ? 'on' : 'alt'),
+        btn('Scoperta 0', () => { s.result[s.round] = 0; }, res === 0 ? 'bad' : 'alt')));
+    }
+  }
+  const rules = el('details', {className: 'box'}, el('summary', {textContent: 'Regole'}),
+    p('Ogni portata ha una missione: compila senza farti scoprire. Passate alla successiva tutti insieme, quando arriva il piatto.'),
+    p('Sospetti qualcuno? Di\' "Sei in missione!". Se è vero, la sua missione salta e beve un sorso. Se sbagli, bevi tu. Una sola accusa a testa per portata.'),
+    p('Vale qualsiasi bevanda, anche acqua. Si può saltare una missione che mette a disagio. Niente scherzi con oggetti delicati o telefoni altrui.'),
+    p('Fra voi c\'è una talpa. Prima di mezzanotte si fa il processo.'));
+  app.append(rules,
+    btn('Vai al processo finale', () => { s.reveal = 1; s.show = false; }, 'alt'),
+    btn('Non sono ' + s.me, () => { s.me = ''; s.show = false; }, 'alt'),
+    leave);
+}
+function start(d) {
+  let saved = d && d.invite !== undefined ? d : null;
+  if (!saved) try { saved = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+  if (saved) s = saved;
+  s.show = false;
+  render();
+}
+window.claude?.hot?.snapshot(() => s);
+if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data);
+</script>
+</body>
+</html>
